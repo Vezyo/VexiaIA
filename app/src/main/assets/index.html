@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#4f46e5">
+<title>Vexia</title>
+<style>
+:root{color-scheme:light dark;--bg:#f6f5f1;--surface:#fff;--text:#1d1d1b;--muted:#6b6a65;--accent:#4f46e5;--accentText:#fff;--border:#e3e1da;--me:#e9e7ff}
+@media(prefers-color-scheme:dark){:root{--bg:#111113;--surface:#1b1b1f;--text:#ececea;--muted:#9a9993;--accent:#8b85ff;--accentText:#111;--border:#2d2d33;--me:#2a2850}}
+*{box-sizing:border-box}html,body{height:100%;margin:0}body{display:flex;flex-direction:column;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,sans-serif;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}header{display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--border);gap:8px}h1{font-size:18px;margin:0}.tools{display:flex;gap:6px}.chip{border:1px solid var(--border);background:var(--surface);color:var(--text);border-radius:999px;padding:8px 11px;font-size:14px}.chip[aria-pressed=true]{background:var(--accent);color:var(--accentText)}#settings{display:none;padding:12px 16px;border-bottom:1px solid var(--border);background:var(--surface);flex-direction:column;gap:8px}#settings.open{display:flex}label{font-size:13px;color:var(--muted)}#settings a{color:var(--accent)}#log{flex:1;overflow:auto;padding:16px;display:flex;flex-direction:column;gap:10px}.msg{max-width:86%;padding:10px 14px;border-radius:18px;white-space:pre-wrap;overflow-wrap:anywhere}.me{align-self:flex-end;background:var(--me)}.bot{align-self:flex-start;background:var(--surface);border:1px solid var(--border)}.hint{color:var(--muted);text-align:center;margin:auto;max-width:290px}#status{text-align:center;color:var(--muted);font-size:14px;min-height:24px;padding:4px 12px}footer{padding:8px 16px 16px;display:flex;flex-direction:column;gap:10px}form{display:flex;gap:8px}input{flex:1;min-width:0;border:1px solid var(--border);background:var(--surface);color:var(--text);border-radius:999px;padding:11px 16px;font:inherit}.send{border:0;background:var(--accent);color:var(--accentText);border-radius:999px;padding:10px 17px;font:inherit;font-weight:600}#settings input{border-radius:10px}#settings .send{align-self:flex-start}
+</style>
+</head>
+<body>
+<header><h1>🎙️ Vexia</h1><div class="tools"><button class="chip" id="wake" aria-pressed="false">Écoute « Vexia »</button><button class="chip" id="voice" aria-pressed="true">Voix</button><button class="chip" id="gear" aria-label="Réglages">⚙︎</button></div></header>
+<section id="settings"><label for="key">Clé API (stockée sur ce téléphone)</label><input id="key" type="password" autocomplete="off" placeholder="gsk_…"><label for="model">Modèle</label><input id="model" autocomplete="off"><label for="base">Adresse du service compatible OpenAI</label><input id="base" autocomplete="off"><button class="send" id="save">Enregistrer</button><label>Clé Groq : <a href="https://console.groq.com/keys">console.groq.com/keys</a></label></section>
+<main id="log"><p class="hint" id="hint">Ajoute une clé API dans les réglages pour les réponses IA, puis active l’écoute et dis « Vexia ». Tu peux aussi écrire.</p></main><div id="status" aria-live="polite"></div>
+<footer><form id="form"><input id="txt" placeholder="Écrire un message…" autocomplete="off"><button class="send" type="submit">Envoyer</button></form></footer>
+<script>
+(()=>{
+const $=id=>document.getElementById(id),log=$('log'),status=$('status'),settings=$('settings');
+const DEFAULT={key:'',model:'openai/gpt-oss-120b',base:'https://api.groq.com/openai/v1'};
+let cfg={...DEFAULT};try{cfg={...cfg,...JSON.parse(localStorage.getItem('vexia-cfg')||'{}')}}catch{}
+$('key').value=cfg.key;$('model').value=cfg.model;$('base').value=cfg.base;
+let history=[],busy=false,voice=true,mode=false,state='wake',awakeTimer=null;
+try{voice=localStorage.getItem('vexia-voice')!=='off'}catch{}$('voice').setAttribute('aria-pressed',String(voice));
+const wakePattern=/\b(vexia|vexya|vexiah|vecsia|veksia|vexie|bexia|vaxia|vessia|vexi|vecsi|veksi)\b/i;
+const instruction='Tu es Vexia, un assistant vocal personnel. Tu parles français. Fais des réponses courtes et naturelles, sans markdown, liste ni emoji, sauf demande contraire. Tu ne peux pas passer d’appels, envoyer de messages ni accéder à l’agenda.';
+function setStatus(s){status.textContent=s||''}
+function add(role,text){const hint=$('hint');if(hint)hint.remove();const d=document.createElement('div');d.className='msg '+role;d.textContent=text;log.appendChild(d);log.scrollTop=log.scrollHeight;return d}
+function updateStatus(){setStatus(mode?(state==='awake'?'Je t’écoute…':'En veille — dis « Vexia »'):'')}
+function speak(text){if(!voice||!('speechSynthesis'in window)){if(mode)rearm();return}try{speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.lang='fr-FR';u.onend=u.onerror=()=>{if(mode)rearm()};speechSynthesis.speak(u)}catch{if(mode)rearm()}}
+function rearm(){state='wake';if(window.VexiaNative)window.VexiaNative.setListening(true);updateStatus()}
+function openWindow(){state='awake';clearTimeout(awakeTimer);updateStatus();awakeTimer=setTimeout(()=>{state='wake';updateStatus()},10000)}
+async function callAI(){const now=new Date().toLocaleString('fr-FR');const response=await fetch(cfg.base.replace(/\/+$/,'')+'/chat/completions',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+cfg.key},body:JSON.stringify({model:cfg.model,temperature:.6,max_tokens:400,messages:[{role:'system',content:instruction+' Date et heure : '+now+'.'},...history.slice(-16)]})});if(!response.ok){const e=new Error('api');e.status=response.status;throw e}const data=await response.json();return data.choices?.[0]?.message?.content?.trim()||'Je n’ai rien à répondre.'}
+function localTimer(text){const f=text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'');const m=/minuteur.*?(\d+)\s*(heures?|h|minutes?|min|secondes?|sec|s)\b/.exec(f);if(!m)return null;const n=Number(m[1]),unit=m[2][0],seconds=unit==='h'?n*3600:unit==='m'?n*60:n;if(!seconds||seconds>86400)return null;setTimeout(()=>{add('bot','Le minuteur est terminé.');speak('Le minuteur est terminé.')},seconds*1000);return 'C’est parti, minuteur de '+n+' '+(unit==='h'?'heure(s)':unit==='m'?'minute(s)':'seconde(s)')+'. Garde Vexia ouverte pour entendre l’alerte.'}
+async function send(text){text=(text||'').trim();if(!text||busy)return;add('me',text);const timer=localTimer(text);if(timer){add('bot',timer);speak(timer);return}if(!cfg.key){settings.classList.add('open');add('bot','Ajoute ta clé API dans les réglages pour utiliser les réponses IA.');return}busy=true;const el=add('bot','…');setStatus('Je réfléchis…');history.push({role:'user',content:text});try{const answer=await callAI();history.push({role:'assistant',content:answer});el.textContent=answer;speak(answer)}catch(e){history.pop();el.textContent=e.status===401?'Clé API refusée : vérifie-la dans les réglages.':e.status===429?'Limite de requêtes atteinte. Réessaie plus tard.':'Service inaccessible : vérifie la connexion et l’adresse API.'}finally{busy=false;updateStatus()}}
+function handleHeard(text){if(busy)return;const match=wakePattern.exec(text);if(state==='wake'){if(!match)return;const command=text.slice(match.index+match[0].length).replace(/^[\s,.:;!?-]+/,'').trim();if(command)send(command);else{openWindow();try{navigator.vibrate?.(50)}catch{}}}else if(state==='awake'&&text.trim())send(text.trim())}
+window.onNativeTranscript=handleHeard;window.onNativeError=message=>{mode=false;$('wake').setAttribute('aria-pressed','false');setStatus(message)};
+$('wake').addEventListener('click',()=>{mode=!mode;$('wake').setAttribute('aria-pressed',String(mode));if(mode){state='wake';setStatus('Demande d’autorisation du microphone…');window.VexiaNative?.setListening(true)}else{window.VexiaNative?.setListening(false);updateStatus()}});
+$('voice').addEventListener('click',()=>{voice=!voice;$('voice').setAttribute('aria-pressed',String(voice));if(!voice)window.speechSynthesis?.cancel();try{localStorage.setItem('vexia-voice',voice?'on':'off')}catch{}});
+$('gear').addEventListener('click',()=>settings.classList.toggle('open'));
+$('save').addEventListener('click',()=>{cfg={key:$('key').value.trim(),model:$('model').value.trim()||DEFAULT.model,base:$('base').value.trim()||DEFAULT.base};try{localStorage.setItem('vexia-cfg',JSON.stringify(cfg))}catch{}settings.classList.remove('open');setStatus('Réglages enregistrés.');setTimeout(updateStatus,1800)});
+$('form').addEventListener('submit',e=>{e.preventDefault();const text=$('txt').value;$('txt').value='';send(text)});
+})();
+</script>
+</body>
+</html>
